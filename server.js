@@ -141,7 +141,7 @@ app.post("/api/summarize", async (req, res) => {
     const { text } = req.body;
 
     const response = await axios.post(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         contents: [{ parts: [{ text }] }]
       },
@@ -161,16 +161,172 @@ app.post("/api/summarize", async (req, res) => {
   }
 });
 
+// Perplexity API Route
+app.post("/api/summarize-perplexity", async (req, res) => {
+  try {
+    const { text } = req.body;
+
+    // Validate input
+    if (!text || text.trim() === '') {
+      return res.status(400).json({ error: "Text is required" });
+    }
+
+    // Check if API key exists
+    if (!process.env.PERPLEXITY_API_KEY) {
+      console.error("Perplexity API key is missing");
+      return res.status(500).json({ error: "Perplexity API key is not configured" });
+    }
+
+    console.log("Calling Perplexity API with model: sonar-pro");
+
+    const response = await axios.post(
+      "https://api.perplexity.ai/chat/completions",
+      {
+        model: "sonar-pro",
+        messages: [
+          {
+            role: "system",
+            content: `You are an expert scholar in religious scriptures, spiritual texts, and theological analysis. 
+            Provide detailed, accurate, and insightful analysis of religious texts.
+            
+            Please provide:
+            1. Book and verse identification (if identifiable)
+            2. Historical and cultural context
+            3. Spiritual meaning and significance
+            4. 5 key insights or takeaways
+            5. Practical application for modern life
+            
+            Keep the response clear, meaningful, and respectful.`
+          },
+          {
+            role: "user",
+            content: text
+          }
+        ],
+        max_tokens: 1500,
+        temperature: 0.2,
+        top_p: 0.9
+      },
+      {
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${process.env.PERPLEXITY_API_KEY}`,
+
+          "accept": "application/json"
+        },
+        timeout: 30000
+      }
+    );
+
+    console.log("✅ Perplexity API call successful");
+    
+    const summary = response.data.choices?.[0]?.message?.content || "No response generated";
+    res.json({ summary });
+
+  } catch (error) {
+    console.error("Perplexity API Error:");
+    
+    if (error.response) {
+      console.error("Status:", error.response.status);
+      console.error("Error Data:", JSON.stringify(error.response.data, null, 2));
+      
+      if (error.response.status === 401) {
+        return res.status(500).json({ error: "Invalid Perplexity API key" });
+      } else if (error.response.status === 429) {
+        return res.status(500).json({ error: "Rate limit exceeded for Perplexity API" });
+      } else if (error.response.status === 400) {
+        return res.status(500).json({ 
+          error: `Perplexity API: ${error.response.data?.error?.message || "Bad request"}`
+ 
+        });
+      }
+    } else if (error.request) {
+      console.error("No response received - Network error");
+      return res.status(500).json({ error: "No response from Perplexity API - check network connection" });
+    } else {
+      console.error("Error:", error.message);
+    }
+    
+    return res.status(500).json({ 
+      error: "Failed to summarize text with Perplexity API" 
+    });
+  }
+});
+
+// Test endpoint for Perplexity
+app.get("/api/test-perplexity", async (req, res) => {
+  try {
+    if (!process.env.PERPLEXITY_API_KEY) {
+      return res.status(500).json({ error: "PERPLEXITY_API_KEY not found in environment" });
+    }
+
+    console.log("Testing Perplexity API with model: sonar-pro");
+
+    const response = await axios.post(
+      "https://api.perplexity.ai/chat/completions",
+      {
+        model: "sonar-pro",
+        messages: [
+          {
+            role: "system",
+            content: "You are a helpful assistant. Respond very briefly."
+          },
+          {
+            role: "user", 
+            content: "Just say 'API test successful' and nothing else."
+          }
+        ],
+        max_tokens: 10
+      },
+      {
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${process.env.PERPLEXITY_API_KEY}`,
+
+          "accept": "application/json"
+        },
+        timeout: 10000
+      }
+    );
+
+    res.json({
+      status: "✅ SUCCESS",
+      model: "sonar-pro",
+      apiKey: "✅ Present",
+      response: response.data.choices[0]?.message?.content,
+      fullResponse: response.data
+    });
+
+  } catch (error) {
+    res.status(500).json({ 
+      status: "❌ FAILED",
+      model: "sonar-pro", 
+      error: error.response?.data || error.message 
+    });
+  }
+});
+
 // Health check endpoint
 app.get("/api/health", (req, res) => {
-  res.json({ status: "OK", message: "Server is running" });
+  res.json({ 
+    status: "OK", 
+    message: "Server is running",
+    environment: {
+      hasPerplexityKey: !!process.env.PERPLEXITY_API_KEY,
+      hasGeminiKey: !!process.env.GEMINI_API_KEY,
+      hasJwtSecret: !!process.env.JWT_SECRET
+    }
+  });
 });
 
 // Start server
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`✅ Server running on port ${PORT}`);
+  console.log(`🔑 Perplexity API Key: ${process.env.PERPLEXITY_API_KEY ? '✅ Present' : '❌ Missing'}`);
+  console.log(`🔑 Gemini API Key: ${process.env.GEMINI_API_KEY ? '✅ Present' : '❌ Missing'}`);
 });
+
 
 // MongoDB connection events
 mongoose.connection.on('connected', () => {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Folder, FileText, Calendar, Clock, Search, Trash2, X, AlertCircle } from 'lucide-react';
+import { Folder, FileText, Calendar, Clock, Search, Trash2, X, AlertCircle, Brain, Zap } from 'lucide-react';
 
 export default function SavedSessions({ user }) {
   const [sessions, setSessions] = useState([]);
@@ -10,9 +10,11 @@ export default function SavedSessions({ user }) {
   // Load saved sessions from localStorage
   useEffect(() => {
     const saved = localStorage.getItem(`savedSessions_${user.id}`);
+
     if (saved) {
       try {
-        setSessions(JSON.parse(saved));
+        const parsedSessions = JSON.parse(saved);
+        setSessions(parsedSessions);
       } catch (error) {
         console.error('Error parsing saved sessions:', error);
         setSessions([]);
@@ -29,7 +31,11 @@ export default function SavedSessions({ user }) {
       session.scripture.toLowerCase().includes(searchQuery.toLowerCase()) ||
       session.content.some(msg => 
         msg.text.toLowerCase().includes(searchQuery.toLowerCase())
-      )
+      ) ||
+      (session.apiResponses && (
+        session.apiResponses.gemini?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        session.apiResponses.perplexity?.toLowerCase().includes(searchQuery.toLowerCase())
+      ))
     );
   }, [sessions, searchQuery]);
 
@@ -76,6 +82,47 @@ export default function SavedSessions({ user }) {
     }, 5000);
   };
 
+  // Function to render API responses in two columns
+  const renderApiResponses = (session) => {
+    if (!session.apiResponses || (!session.apiResponses.gemini && !session.apiResponses.perplexity)) {
+      return null;
+    }
+
+    return (
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Gemini Response */}
+        {session.apiResponses.gemini && (
+          <div className="bg-gray-800/50 border border-blue-500/30 rounded-lg p-4">
+            <div className="flex items-center gap-2 mb-3 text-blue-400">
+              <Brain size={18} />
+              <h4 className="font-semibold text-sm">Gemini Analysis</h4>
+            </div>
+            <div className="text-gray-200 text-sm space-y-2 max-h-40 overflow-y-auto">
+              {session.apiResponses.gemini.split('\n').map((line, idx) => (
+                <p key={idx} className={line.trim() ? '' : 'h-4'}>{line.trim() || ''}</p>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Perplexity Response */}
+        {session.apiResponses.perplexity && (
+          <div className="bg-gray-800/50 border border-purple-500/30 rounded-lg p-4">
+            <div className="flex items-center gap-2 mb-3 text-purple-400">
+              <Zap size={18} />
+              <h4 className="font-semibold text-sm">Perplexity Analysis</h4>
+            </div>
+            <div className="text-gray-200 text-sm space-y-2 max-h-40 overflow-y-auto">
+              {session.apiResponses.perplexity.split('\n').map((line, idx) => (
+                <p key={idx} className={line.trim() ? '' : 'h-4'}>{line.trim() || ''}</p>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (selectedSession) {
     return (
       <div className="h-full p-6 bg-gray-900/95 backdrop-blur-sm rounded-xl border border-gray-700 overflow-y-auto">
@@ -87,7 +134,7 @@ export default function SavedSessions({ user }) {
             <X size={20} /> Back to Sessions
           </button>
           <h2 className="text-2xl font-bold text-blue-400 mb-2">{selectedSession.title}</h2>
-          <div className="flex flex-wrap items-center gap-4 text-gray-400">
+          <div className="flex flex-wrap items-center gap-4 text-gray-400 mb-4">
             <span className="bg-blue-600/30 text-blue-300 px-3 py-1 rounded-full text-sm">
               {selectedSession.scripture}
             </span>
@@ -99,15 +146,25 @@ export default function SavedSessions({ user }) {
               <Clock size={16} />
               {formatTime(selectedSession.timestamp)}
             </span>
+            {selectedSession.language && (
+              <span className="bg-green-600/30 text-green-300 px-3 py-1 rounded-full text-sm">
+                {selectedSession.language}
+              </span>
+            )}
           </div>
         </div>
         
-        <div className="space-y-4">
+        {/* Chat Conversation */}
+        <div className="space-y-4 mb-6">
+          <h3 className="text-lg font-semibold text-gray-300 mb-3">Conversation</h3>
           {selectedSession.content.map((msg, idx) => (
-            <div key={idx} className={`flex ${msg.isUser ? 'justify-end' : 'justify-start'}`}>
+            <div key={idx} className={`flex ${msg.isUser ? 'justify-end' : 'justify-start'}`}
+>
               <div className={`max-w-3/4 px-4 py-2 rounded-xl text-sm break-words shadow-md ${
                 msg.isUser
                   ? "bg-blue-600 text-white rounded-br-none border border-blue-500/30"
+                  : msg.isSystem
+                  ? "bg-gray-700 text-gray-300 rounded-lg border border-gray-600/50 italic"
                   : "bg-gray-800 text-gray-200 rounded-bl-none border border-gray-700/50"
               }`}>
                 {msg.text.split('\n').map((line, i) => (
@@ -117,6 +174,44 @@ export default function SavedSessions({ user }) {
             </div>
           ))}
         </div>
+
+        {/* API Responses */}
+        {selectedSession.apiResponses && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-gray-300 mb-4">AI Analysis Results</h3>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Gemini Column */}
+              {selectedSession.apiResponses.gemini && (
+                <div className="bg-gray-800/50 border border-blue-500/30 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-4 text-blue-400">
+                    <Brain size={20} />
+                    <h4 className="font-semibold text-lg">Gemini Analysis</h4>
+                  </div>
+                  <div className="text-gray-200 text-sm space-y-3">
+                    {selectedSession.apiResponses.gemini.split('\n').map((line, idx) => (
+                      <p key={idx} className={line.trim() ? '' : 'h-4'}>{line.trim() || ''}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Perplexity Column */}
+              {selectedSession.apiResponses.perplexity && (
+                <div className="bg-gray-800/50 border border-purple-500/30 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-4 text-purple-400">
+                    <Zap size={20} />
+                    <h4 className="font-semibold text-lg">Perplexity Analysis</h4>
+                  </div>
+                  <div className="text-gray-200 text-sm space-y-3">
+                    {selectedSession.apiResponses.perplexity.split('\n').map((line, idx) => (
+                      <p key={idx} className={line.trim() ? '' : 'h-4'}>{line.trim() || ''}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -187,13 +282,39 @@ export default function SavedSessions({ user }) {
                 {session.content[0]?.text.slice(0, 100)}...
               </p>
               
-              <div className="flex justify-between items-center">
-                <span className="bg-blue-600/30 text-blue-300 px-2 py-1 rounded-full text-xs">
-                  {session.scripture}
-                </span>
+              {/* API Response Preview */}
+              {renderApiResponses(session)}
+              
+              <div className="flex justify-between items-center mt-3">
+                <div className="flex items-center gap-2">
+                  <span className="bg-blue-600/30 text-blue-300 px-2 py-1 rounded-full text-xs">
+                    {session.scripture}
+                  </span>
+                  {session.language && (
+                    <span className="bg-green-600/30 text-green-300 px-2 py-1 rounded-full text-xs">
+                      {session.language}
+                    </span>
+                  )}
+                </div>
                 <div className="text-xs text-gray-400">
                   {formatDate(session.timestamp)}
                 </div>
+              </div>
+
+              {/* API Status Indicators */}
+              <div className="flex gap-2 mt-2">
+                {session.apiResponses?.gemini && (
+                  <div className="flex items-center gap-1 text-xs text-blue-400">
+                    <Brain size={12} />
+                    <span>Gemini</span>
+                  </div>
+                )}
+                {session.apiResponses?.perplexity && (
+                  <div className="flex items-center gap-1 text-xs text-purple-400">
+                    <Zap size={12} />
+                    <span>Perplexity</span>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -208,7 +329,7 @@ export default function SavedSessions({ user }) {
         <div className="flex flex-col items-center justify-center h-3/4 text-gray-400">
           <Folder size={48} className="mb-4 opacity-50" />
           <h3 className="text-lg mb-2 text-gray-300">No saved sessions yet</h3>
-          <p className="text-center">Your saved chats and summaries will appear here</p>
+          <p className="text-center">Your saved chats and AI analyses will appear here</p>
         </div>
       )}
     </div>

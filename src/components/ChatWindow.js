@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import ChatBubble from "./ChatBubble";
 import axios from "axios";
-import { Save, Volume2, VolumeX, Languages, Copy } from "lucide-react";
+import { Save, Volume2, VolumeX, Languages, Copy, Brain, Zap } from "lucide-react";
 import { Upload, Image } from 'lucide-react';
 
 export default function ChatWindow({ selectedScripture, user }) {
   const [messages, setMessages] = useState([
-    { text: `Welcome back ${user?.username || 'friend'}! 👋`, isUser: false },
-  ]);
+  { text: `Welcome back ${user?.username || 'friend'}! 👋`, isUser: false },
+]);
+
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingDots, setLoadingDots] = useState(".");
@@ -18,6 +19,10 @@ export default function ChatWindow({ selectedScripture, user }) {
   const [copiedMessageId, setCopiedMessageId] = useState(null);
   const messagesEndRef = useRef(null);
   const [tesseractLoaded, setTesseractLoaded] = useState(false);
+  const [apiResponses, setApiResponses] = useState({
+    gemini: null,
+    perplexity: null
+  });
 
   const languages = [
     { code: "english", name: "English", native: "English" },
@@ -49,13 +54,10 @@ export default function ChatWindow({ selectedScripture, user }) {
   useEffect(() => {
     const loadTesseract = async () => {
       try {
-        // Check if Tesseract is already available
         if (window.Tesseract) {
           setTesseractLoaded(true);
           return;
         }
-
-        // Dynamically import Tesseract
         const { default: Tesseract } = await import('tesseract.js');
         window.Tesseract = Tesseract;
         setTesseractLoaded(true);
@@ -65,7 +67,6 @@ export default function ChatWindow({ selectedScripture, user }) {
         setTesseractLoaded(false);
       }
     };
-
     loadTesseract();
   }, []);
 
@@ -81,9 +82,11 @@ export default function ChatWindow({ selectedScripture, user }) {
   const handleSaveSession = () => {
     if (messages.length <= 1) return;
     
-    const title = prompt("Name this session:", 
-      `${selectedScripture || "Scripture"} Discussion - ${new Date().toLocaleDateString()}`);
-    
+    const title = prompt(
+  "Name this session:",
+  `${selectedScripture || "Scripture"} Discussion - ${new Date().toLocaleDateString()}`
+);
+
     if (!title) return;
     
     const session = {
@@ -92,26 +95,28 @@ export default function ChatWindow({ selectedScripture, user }) {
       scripture: selectedScripture || "General",
       content: messages,
       timestamp: Date.now(),
-      language: targetLanguage
+      language: targetLanguage,
+      apiResponses: apiResponses
     };
     
     const existingSessions = JSON.parse(
       localStorage.getItem(`savedSessions_${user.id}`) || "[]"
+
     );
     
     const updatedSessions = [session, ...existingSessions];
     
     localStorage.setItem(
-      `savedSessions_${user.id}`, 
-      JSON.stringify(updatedSessions)
-    );
+  `savedSessions_${user.id}`,
+  JSON.stringify(updatedSessions)
+);
+
     
     alert("Session saved successfully!");
   };
 
   const handleTextToSpeech = (text) => {
     if ('speechSynthesis' in window) {
-      // Stop any currently playing speech
       if (window.speechSynthesis.speaking) {
         window.speechSynthesis.cancel();
         setIsSpeaking(false);
@@ -119,8 +124,6 @@ export default function ChatWindow({ selectedScripture, user }) {
       }
 
       const speech = new SpeechSynthesisUtterance(text);
-      
-      // Set voice based on selected language
       const voices = speechSynthesis.getVoices();
       const preferredVoice = voices.find(voice => 
         voice.lang.includes(targetLanguage) || 
@@ -135,7 +138,6 @@ export default function ChatWindow({ selectedScripture, user }) {
       speech.pitch = 1;
       speech.volume = 1;
       
-      // Event handlers for speech
       speech.onstart = () => {
         setIsSpeaking(true);
         setCurrentSpeech(speech);
@@ -172,8 +174,14 @@ export default function ChatWindow({ selectedScripture, user }) {
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setLoading(true);
+    setApiResponses({ gemini: null, perplexity: null });
 
-    const loadingMsg = { text: `Generating summary${loadingDots}`, isUser: false, id: Date.now() + 1 };
+    const loadingMsg = { 
+  text: `Analyzing with both AI models${loadingDots}`, 
+  isUser: false, 
+  id: Date.now() + 1 
+};
+
     setMessages((prev) => [...prev, loadingMsg]);
 
     try {
@@ -189,26 +197,49 @@ Please follow these steps:
 Text to analyze:
 ${input}`;
 
-      const res = await axios.post("http://localhost:5000/api/summarize", {
-        text: promptText,
-      });
+      // Call both APIs simultaneously
+      const [geminiResponse, perplexityResponse] = await Promise.allSettled([
+        axios.post("http://localhost:5000/api/summarize", { text: promptText }),
+        axios.post("http://localhost:5000/api/summarize-perplexity", { text: promptText })
+      ]);
 
       setLoading(false);
+      
+      // Process Gemini response
+      let geminiResult = "Error generating summary";
+      if (geminiResponse.status === 'fulfilled') {
+        geminiResult = geminiResponse.value.data.summary;
+      }
+
+      // Process Perplexity response
+      let perplexityResult = "Error generating summary";
+      if (perplexityResponse.status === 'fulfilled') {
+        perplexityResult = perplexityResponse.value.data.summary;
+      }
+
+      // Store both responses
+      setApiResponses({
+        gemini: geminiResult,
+        perplexity: perplexityResult
+      });
+
+      // Remove loading message and add user message
       setMessages((prev) => [
-        ...prev.filter((msg) => !msg.text.startsWith("Generating summary")),
+        ...prev.filter((msg) => !msg.text.startsWith("Analyzing with both AI models")),
         { 
-          text: res.data.summary, 
+          text: "Here are the insights from both AI models:", 
           isUser: false,
-          language: targetLanguage,
-          id: Date.now()
-        },
+          isSystem: true,
+          id: Date.now() + 2
+        }
       ]);
+
     } catch (err) {
       console.error("API Error:", err);
       setLoading(false);
       setMessages((prev) => [
-        ...prev.filter((msg) => !msg.text.startsWith("Generating summary")),
-        { text: "⚠️ Error generating summary.", isUser: false, id: Date.now() },
+        ...prev.filter((msg) => !msg.text.startsWith("Analyzing with both AI models")),
+        { text: "⚠ Error generating summaries.", isUser: false, id: Date.now() },
       ]);
     }
   };
@@ -217,11 +248,11 @@ ${input}`;
     setTargetLanguage(languageCode);
     setShowTranslationOptions(false);
     
-    // Add a message indicating language change
     const language = languages.find(lang => lang.code === languageCode);
     if (language) {
       setMessages(prev => [...prev, {
         text: `🌐 Translation set to ${language.name} (${language.native})`,
+
         isUser: false,
         isSystem: true,
         id: Date.now()
@@ -236,13 +267,11 @@ ${input}`;
     const file = event.target.files[0];
     if (!file) return;
     
-    // Check file size (limit to 5MB)
     if (file.size > 5 * 1024 * 1024) {
       alert('Please select an image smaller than 5MB');
       return;
     }
     
-    // Check file type
     if (!file.type.startsWith('image/')) {
       alert('Please select a valid image file');
       return;
@@ -251,7 +280,6 @@ ${input}`;
     setOcrLoading(true);
     
     try {
-      // Ensure Tesseract is loaded
       if (!tesseractLoaded && !window.Tesseract) {
         try {
           const { default: Tesseract } = await import('tesseract.js');
@@ -268,10 +296,9 @@ ${input}`;
 
       const result = await window.Tesseract.recognize(
         file,
-        'hin+eng', // Hindi and English
+        'hin+eng',
         { 
           logger: m => console.log(m),
-          // Add worker path for better compatibility
           workerPath: 'https://unpkg.com/tesseract.js@v2.1.0/dist/worker.min.js',
           langPath: 'https://tessdata.projectnaptha.com/4.0.0',
           corePath: 'https://unpkg.com/tesseract.js-core@v2.0.0/tesseract-core.wasm.js',
@@ -281,7 +308,6 @@ ${input}`;
       setInput(result.data.text);
       setShowOCRUpload(false);
       
-      // Add success message
       setMessages(prev => [...prev, {
         text: `✅ Text extracted from image successfully!`,
         isUser: false,
@@ -297,7 +323,6 @@ ${input}`;
     setOcrLoading(false);
   };
 
-  // Function to copy text to clipboard
   const copyToClipboard = async (text, messageId) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -305,7 +330,6 @@ ${input}`;
       setTimeout(() => setCopiedMessageId(null), 2000);
     } catch (err) {
       console.error('Failed to copy text: ', err);
-      // Fallback for browsers that don't support clipboard API
       const textArea = document.createElement('textarea');
       textArea.value = text;
       document.body.appendChild(textArea);
@@ -361,7 +385,7 @@ ${input}`;
             )}
           </div>
 
-          {/* Stop Speech Button (visible only when speaking) */}
+          {/* Stop Speech Button */}
           {isSpeaking && (
             <button
               onClick={stopSpeech}
@@ -398,15 +422,15 @@ ${input}`;
           <div key={msg.id || idx} className="relative group">
             <ChatBubble
               text={
-                msg.text.startsWith("Generating summary") && loading
-                  ? `Generating summary${loadingDots}`
+                msg.text.startsWith("Analyzing with both AI models") && loading
+                  ? `Analyzing with both AI models${loadingDots}`
                   : msg.text
               }
               isUser={msg.isUser}
               isSystem={msg.isSystem}
             />
             <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              {!msg.isUser && !msg.isSystem && !msg.text.startsWith("Generating summary") && (
+              {!msg.isUser && !msg.isSystem && !msg.text.startsWith("Analyzing with both AI models") && (
                 <>
                   <button
                     onClick={() => handleTextToSpeech(msg.text)}
@@ -444,6 +468,70 @@ ${input}`;
             </div>
           </div>
         ))}
+
+        {/* Two Column API Results */}
+        {(apiResponses.gemini || apiResponses.perplexity) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+            {/* Gemini Column */}
+            <div className="bg-gray-800/50 border border-blue-500/30 rounded-lg p-4">
+              <div className="flex items-center gap-2 mb-3 text-blue-400">
+                <Brain size={20} />
+                <h3 className="font-semibold">Gemini Analysis</h3>
+              </div>
+              <div className="text-gray-200 text-sm space-y-2">
+                {apiResponses.gemini.split('\n').map((line, idx) => (
+                  <p key={idx}>{line}</p>
+                ))}
+              </div>
+              <div className="flex gap-2 mt-3">
+                <button
+                  onClick={() => handleTextToSpeech(apiResponses.gemini)}
+                  className="flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition-colors"
+                >
+                  <Volume2 size={12} />
+                  Listen
+                </button>
+                <button
+                  onClick={() => copyToClipboard(apiResponses.gemini, 'gemini')}
+                  className="flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition-colors"
+                >
+                  <Copy size={12} />
+                  Copy
+                </button>
+              </div>
+            </div>
+
+            {/* Perplexity Column */}
+            <div className="bg-gray-800/50 border border-purple-500/30 rounded-lg p-4">
+              <div className="flex items-center gap-2 mb-3 text-purple-400">
+                <Zap size={20} />
+                <h3 className="font-semibold">Perplexity Analysis</h3>
+              </div>
+              <div className="text-gray-200 text-sm space-y-2">
+                {apiResponses.perplexity.split('\n').map((line, idx) => (
+                  <p key={idx}>{line}</p>
+                ))}
+              </div>
+              <div className="flex gap-2 mt-3">
+                <button
+                  onClick={() => handleTextToSpeech(apiResponses.perplexity)}
+                  className="flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition-colors"
+                >
+                  <Volume2 size={12} />
+                  Listen
+                </button>
+                <button
+                  onClick={() => copyToClipboard(apiResponses.perplexity, 'perplexity')}
+                  className="flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition-colors"
+                >
+                  <Copy size={12} />
+                  Copy
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
 
